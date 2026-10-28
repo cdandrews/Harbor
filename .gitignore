@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+data/
+*.sqlite3
+*.sqlite3-*
+*.log
+*.lock
+config.json
+backups/
