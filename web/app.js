@@ -1,0 +1,54 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const labels = {healthy:'Available',partial:'Partial connectivity',local:'Router no reply',dns:'DNS issue',offline:'Internet outage',unknown:'Monitoring gap'};
+const colors = {healthy:'#198876',partial:'#d49b2b',local:'#d49b2b',dns:'#8a6dba',offline:'#d85860',unknown:'#d3dbe5'};
+let report=null, page=0, activeRange=null, requestId=0, refreshing=false;
+const pageSize=12;
+let hover=null;
+function setTheme(dark){document.documentElement.dataset.theme=dark?'dark':'light';$('theme-toggle').setAttribute('aria-pressed',String(dark));$('theme-toggle').textContent=dark?'Light mode':'Dark mode';try{localStorage.setItem('harbor-theme',dark?'dark':'light');}catch(_){}charts();}
+let initialDark=false;try{initialDark=localStorage.getItem('harbor-theme')==='dark';}catch(_){}
+setTheme(initialDark);
+$('theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme!=='dark'));
+const text=(id,value)=>{$(id).textContent=value;};
+function duration(seconds){if(seconds<1)return '<1s'; if(seconds<60)return `${Math.round(seconds)}s`;if(seconds<3600)return `${Math.floor(seconds/60)}m ${Math.floor(seconds%60)}s`;return `${Math.floor(seconds/3600)}h ${Math.floor(seconds%3600/60)}m`;}
+function date(ts){return new Date(ts*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});}
+function shortDate(ts){return new Date(ts*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});}
+function query(){let start,end;if(activeRange){({start,end}=activeRange);}else{end=Date.now()/1000;start=end-($('range').value==='custom'?24:Number($('range').value||24))*3600;}return new URLSearchParams({start,end}).toString();}
+function notice(message){$('notice').hidden=!message;text('notice',message);}
+function cell(row,value,cls){const td=document.createElement('td');td.textContent=value;if(cls)td.className=cls;row.append(td);return td;}
+function renderIssues(){const filtered=report.incidents.filter(i=>$('filter').value==='all'||i.state===$('filter').value);const pages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.min(page,pages-1);$('issues').replaceChildren();for(const item of filtered.slice(page*pageSize,(page+1)*pageSize)){const tr=document.createElement('tr');const event=cell(tr,'');const badge=document.createElement('span');badge.className=`badge ${item.state}`;badge.textContent=labels[item.state];event.append(badge);cell(tr,date(item.start));const ended=cell(tr,item.ongoing?'Ongoing':date(item.end));if(item.ended==='unobserved'){const small=document.createElement('small');small.textContent='Observation stopped';ended.append(small);}cell(tr,duration(item.duration),'duration');cell(tr,item.detail);$('issues').append(tr);}text('issue-count',filtered.length);$('empty').hidden=filtered.length!==0;text('empty',report.observed===0?'No observations in this period yet.':'No issues in this period.');text('page-label',filtered.length?`${page*pageSize+1}–${Math.min((page+1)*pageSize,filtered.length)} of ${filtered.length}`:'');$('prev').disabled=page===0;$('next').disabled=page>=pages-1;}
+function surface(id){const canvas=$(id),ratio=window.devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;canvas.width=w*ratio;canvas.height=h*ratio;const ctx=canvas.getContext('2d');ctx.scale(ratio,ratio);return{canvas,ctx,w,h};}
+function charts(){if(!report)return;let {ctx,w,h}=surface('timeline');const span=report.end-report.start;ctx.fillStyle=colors.unknown;ctx.fillRect(0,4,w,h-8);for(const seg of report.segments){const x=(seg.start-report.start)/span*w;const width=(seg.end-seg.start)/span*w;ctx.fillStyle=colors[seg.state];ctx.fillRect(x,4,Math.max(width,seg.state==='healthy'?0:2),h-8);}for(let x=7;x<w;x+=10){ctx.fillStyle='rgba(255,255,255,.6)';ctx.fillRect(x,4,2,h-8);}text('axis-start',shortDate(report.start));text('axis-mid',shortDate((report.start+report.end)/2));text('axis-end',shortDate(report.end));({ctx,w,h}=surface('latency'));const points=report.latency.filter(p=>p.ms!==null);const max=Math.max(50,...points.map(p=>p.ms))*1.2;ctx.font='10px -apple-system, sans-serif';for(let i=0;i<3;i++){const y=10+i*(h-22)/2;ctx.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--chart-grid').trim()||'#e9eef4';ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();ctx.fillStyle='#8591a2';ctx.fillText(`${Math.round(max*(1-i/2))}`,2,y+12);}ctx.strokeStyle='#258c80';ctx.lineWidth=1.8;ctx.beginPath();let prev=null;for(const p of report.latency){if(p.ms===null){prev=null;continue;}const x=(p.ts-report.start)/span*w,y=h-12-(p.ms/max)*(h-22);if(prev===null||p.ts-prev>Math.max(span/180*2,report.config.interval*3))ctx.moveTo(x,y);else ctx.lineTo(x,y);prev=p.ts;}ctx.stroke();if(!points.length){ctx.fillStyle='#627185';ctx.textAlign='center';ctx.fillText('No response-time samples in this period',w/2,h/2);}}
+function render(){const r=report,l=r.latest,stale=r.stale;const good=l&&!stale;const titles={healthy:'Your internet is connected',partial:'Some destinations aren’t responding',local:'Internet connected; router not replying',dns:'DNS needs attention',offline:'Your internet appears offline'};text('status-title',good?titles[l.state]:'Waiting for observations');text('status-copy',good?l.detail:l?'The last observation was '+date(l.ts)+'.':'Your history starts with the first check.');const panel=document.querySelector('.status-panel');panel.className='status-panel '+(!good?'neutral':l.state==='offline'?'danger':l.state==='healthy'?'':'warning');text('status-icon',good&&l.state==='healthy'?'↗':good?'!':'—');text('heartbeat',l?`Last check ${new Date(l.ts*1000).toLocaleTimeString()}`:'Waiting for first check');$('heartbeat').className='heartbeat '+(good?'live':'');text('lan',good?(l.gateway.skipped?'On standby':l.gateway.ok===true?'Responding':l.gateway.ok===false?'No ping reply':'Unknown'):'—');text('gateway',l?.gateway.skipped?'Checked during outages':l?.gateway.ip||'No gateway detected');text('wan',good?`${l.targets.filter(t=>t.ok).length} / ${l.targets.length} reachable`:'—');text('wan-detail',l?l.targets.map(t=>t.name).join(' · '):'Independent destinations');text('dns',good?(l.dns.some(d=>d.ok)?'Resolving':l.dns.some(d=>d.ok===null)?'Check inconclusive':'Lookups failed'):'—');text('dns-detail',l?.dns?.[0]?.checked_at?`Checked ${new Date(l.dns[0].checked_at*1000).toLocaleTimeString()}`:'Background check · every 15s');text('availability',r.availability===null?'—':`${r.availability.toFixed(2)}%`);text('outages',r.outages);text('downtime',duration(r.totals.offline));text('coverage',`${(r.observed/(r.end-r.start)*100).toFixed(1)}%`);text('unobserved',r.totals.unknown>=1?`${duration(r.totals.unknown)} unobserved`:'Full coverage of this period');text('interval',r.config.interval);text('interval-unit',r.config.interval===1?'second':'seconds');text('chart-note',`Detailed response times are kept for ${r.config.raw_days} days. Issue history is kept indefinitely.`);text('timezone',Intl.DateTimeFormat().resolvedOptions().timeZone);if(r.demo)notice('Preview · Simulated history, not readings from your Mac mini.');else if(stale&&l)notice('The monitor has stopped reporting. The latest connection status is unknown.');else notice('');renderIssues();charts();updateHover();}
+async function refresh(){if(refreshing)return;refreshing=true;const id=++requestId;try{const q=query();const response=await fetch('/api/report?'+q,{signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error(await response.text());const data=await response.json();if(id!==requestId)return;report=data;$('export').href='/api/export?'+q;render();}catch(error){if(id!==requestId)return;notice(`Can’t refresh the dashboard. ${error.message}. Displayed history may be out of date.`);text('heartbeat','Dashboard disconnected');$('heartbeat').className='heartbeat';}finally{refreshing=false;}}
+$('range').addEventListener('change',()=>{page=0;$('custom').hidden=$('range').value!=='custom';if($('range').value==='custom'){const local=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);$('from').value=local(new Date(Date.now()-86400000));$('to').value=local(new Date());return;}activeRange=null;refresh();});
+$('custom').addEventListener('submit',event=>{event.preventDefault();const start=new Date($('from').value).getTime()/1000,end=new Date($('to').value).getTime()/1000;if(!(start<end)||end-start>366*86400||end>Date.now()/1000+60){notice('Choose dates in the past, with the end after the start, up to one year apart.');return;}activeRange={start,end};page=0;refresh();});
+$('filter').addEventListener('change',()=>{page=0;if(report)renderIssues();});$('prev').addEventListener('click',()=>{page--;renderIssues();});$('next').addEventListener('click',()=>{page++;renderIssues();});window.addEventListener('resize',charts);refresh();setInterval(()=>{if(!document.hidden)refresh();},1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+
+// HTML overlays stay crisp at any display scale and work in either theme.
+
+function hideHover(){for(const id of ['timeline','latency']){$(id+'-cursor').hidden=true;$(id+'-tooltip').hidden=true;}hover=null;}
+function updateHover(){
+ if(!hover||!report)return;
+ const {id,fraction}=hover,canvas=$(id),tip=$(id+'-tooltip'),line=$(id+'-cursor');
+ const ts=report.start+fraction*(report.end-report.start);
+ let content;
+ if(id==='timeline'){
+  const seg=report.segments.find(s=>s.start<=ts&&ts<s.end);
+  content=`${date(ts)} · ${labels[seg?.state||'unknown']}`;
+ }else{
+  const point=report.latency.find(p=>p.start<=ts&&ts<p.end);
+  content=point&&point.ms!==null?`${date(point.start)} – ${date(point.end)}\n${point.ms.toFixed(1)} ms average · ${point.count} checks`: `${date(ts)}\nNo response-time observations here`;
+ }
+ tip.textContent=content;tip.hidden=false;line.hidden=false;
+ const x=fraction*canvas.clientWidth;line.style.left=x+'px';
+ tip.style.left=Math.max(0,Math.min(x+12,canvas.clientWidth-tip.offsetWidth))+'px';
+}
+for(const id of ['timeline','latency']){
+ const canvas=$(id);
+ canvas.addEventListener('pointermove',event=>{const box=canvas.getBoundingClientRect();if(hover?.id!==id)hideHover();hover={id,fraction:Math.max(0,Math.min(.999999,(event.clientX-box.left)/box.width))};updateHover();});
+ canvas.addEventListener('pointerleave',hideHover);
+ canvas.addEventListener('focus',()=>{hover={id,fraction:.5};updateHover();});
+ canvas.addEventListener('blur',hideHover);
+ canvas.addEventListener('keydown',event=>{if(event.key==='Escape'){hideHover();return;}if(!['ArrowLeft','ArrowRight'].includes(event.key))return;event.preventDefault();hover={id,fraction:Math.max(0,Math.min(.999999,(hover?.fraction??.5)+(event.key==='ArrowLeft'?-.01:.01)))};updateHover();});
+}

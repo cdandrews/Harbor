@@ -1,0 +1,29 @@
+{
+  "bind": "0.0.0.0",
+  "port": 8787,
+  "interval": 1,
+  "timeout": 3,
+  "gateway": "auto",
+  "raw_days": 14,
+  "targets": [
+    {
+      "name": "Cloudflare",
+      "ip": "1.1.1.1",
+      "port": 443
+    },
+    {
+      "name": "Google",
+      "ip": "8.8.8.8",
+      "port": 443
+    },
+    {
+      "name": "Quad9",
+      "ip": "9.9.9.9",
+      "port": 443
+    }
+  ],
+  "dns_names": [
+    "example.com",
+    "www.apple.com"
+  ]
+}
