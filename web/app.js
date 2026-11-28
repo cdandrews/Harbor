@@ -6,7 +6,7 @@ let report=null, page=0, activeRange=null, requestId=0, refreshing=false;
 const pageSize=12;
 let hover=null;
 function setTheme(dark){document.documentElement.dataset.theme=dark?'dark':'light';$('theme-toggle').setAttribute('aria-pressed',String(dark));$('theme-toggle').textContent=dark?'Light mode':'Dark mode';try{localStorage.setItem('harbor-theme',dark?'dark':'light');}catch(_){}charts();}
-let initialDark=false;try{initialDark=localStorage.getItem('harbor-theme')==='dark';}catch(_){}
+let initialDark=true;try{initialDark=localStorage.getItem('harbor-theme')!=='light';}catch(_){}
 setTheme(initialDark);
 $('theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme!=='dark'));
 const text=(id,value)=>{$(id).textContent=value;};
